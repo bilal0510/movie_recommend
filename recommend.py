@@ -22,18 +22,20 @@ def build_model(ratings):
     return movies, normalized
 
 
-def predict(model, profile):
-    """Estimate ratings using the 30 most similar viewers."""
+def predict(model, profile, neighbors_count=30, min_shared=3):
+    """Estimate ratings using similar viewers with enough movies in common."""
     movies, normalized = model
     averages = movies.mean()
     preferences = profile - profile.mean()
     length = (preferences ** 2).sum() ** 0.5
-    if length == 0:
+    if length == 0 or len(profile) < min_shared:
         return pd.DataFrame({"rating": averages, "votes": 0, "offset": 0.0})
 
     # The dot product of two unit vectors equals their cosine similarity.
     similarity = normalized[profile.index] @ (preferences / length)
-    neighbors = similarity[similarity > 0].nlargest(30)
+    shared = movies[profile.index].count(axis=1)
+    eligible = (similarity > 0) & (shared >= min_shared)
+    neighbors = similarity[eligible].nlargest(neighbors_count)
     votes = movies.loc[neighbors.index]
 
     # One extra vote at the community average reduces the effect of sparse votes.

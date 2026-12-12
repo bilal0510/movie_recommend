@@ -13,36 +13,51 @@ def evaluate(seed):
     model = build_model(ratings.drop(test.index))
     averages = model[0].mean()
 
-    # Each test viewer supplies five ratings. Hide the rest for scoring.
-    predictions = {}
+    # Reserve the same ten profile slots for every profile-size experiment.
+    profiles = {}
     hidden = {}
     for user, row in test[averages.index].iterrows():
         known = row.dropna()
-        if len(known) < 15:
+        if len(known) < 20:
             continue
-        profile = known.sample(5, random_state=user)
-        predictions[user] = predict(model, profile)["rating"]
-        hidden[user] = known.drop(profile.index)
+        profiles[user] = known.sample(10, random_state=user)
+        hidden[user] = known.drop(profiles[user].index)
 
-    # Compare prediction errors on exactly the same hidden ratings.
     actual = pd.DataFrame(hidden)
-    community_error = actual.sub(averages, axis=0).abs()
-    model_error = (actual - pd.DataFrame(predictions)).abs()
+
+    def mae(estimates):
+        errors = actual.sub(estimates, axis=0).abs()
+        return round(errors.sum().sum() / actual.count().sum(), 4)
+
     print("Mean absolute error in stars")
-    print("Community:", round(community_error.sum().sum() / actual.count().sum(), 4))
-    print("Neighbors:", round(model_error.sum().sum() / actual.count().sum(), 4))
+    print("Community:", mae(averages))
+    print("Profile size | Neighbors | Minimum shared | MAE")
+    settings = [(5, 30, m) for m in (1, 2, 3)]
+    settings += [(5, k, 3) for k in (10, 20, 50)]
+    settings += [(n, 30, 3) for n in (3, 10)]
+    for size, count, minimum in settings:
+        estimates = {
+            user: predict(model, profile.head(size), count, minimum)["rating"]
+            for user, profile in profiles.items()
+        }
+        print(size, count, minimum, mae(pd.DataFrame(estimates)), sep=" | ")
+        if (size, count, minimum) == (5, 30, 3):
+            predictions = estimates
 
     results = []
+    pairs = 0
     for a, b in combinations(hidden, 2):
         shared = hidden[a].index.intersection(hidden[b].index)
         if len(shared) < 10:
             continue
+        pairs += 1
         first = predictions[a][shared]
         second = predictions[b][shared]
         scores = {
             "Community": averages[shared],
             "Average": (first + second) / 2,
-            "Balanced": group_score(first, second, 0.5),
+            "Balance 70%": group_score(first, second, 0.7),
+            "Balance 50%": group_score(first, second, 0.5),
             "Minimum": group_score(first, second, 1),
         }
         for rule, score in scores.items():
@@ -55,7 +70,7 @@ def evaluate(seed):
                 "Mean rating": (x + y) / 2,
             })
 
-    print(f"{len(results) // 4} pairs from {len(hidden)} eligible viewers")
+    print(f"{pairs} pairs from {len(hidden)} eligible viewers")
     print(pd.DataFrame(results).groupby("Rule").mean().round(4))
 
 

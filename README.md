@@ -2,8 +2,7 @@
 
 Can two viewers find a movie they both like? This project uses **user-based
 collaborative filtering** to predict two ratings, then experiments with how
-to combine them. The model learns from rating patterns. Genre labels are
-displayed for context and play no part in scoring.
+to combine them. The model learns from rating patterns. Genre filters remove candidates after scoring.
 
 ## Run
 
@@ -23,15 +22,18 @@ Start with the two example profiles. Move the slider and watch the winner.
 
 | Weight on the lower prediction | Top pick | Viewer A | Viewer B | Group |
 |---|---|---:|---:|---:|
-| 0% | The Godfather | 4.396 | 4.017 | 4.207 |
-| 70% | 12 Angry Men | 4.273 | 4.058 | 4.091 |
-| 100% | Cool Hand Luke | 4.070 | 4.078 | 4.070 |
+| 0% | Schindler's List | 4.344 | 4.094 | 4.219 |
+| 70% | The Shawshank Redemption | 4.135 | 4.137 | 4.135 |
+| 100% | The Shawshank Redemption | 4.135 | 4.137 | 4.135 |
 
-At 70%, 12 Angry Men beats The Godfather because B's predicted rating rises
-enough to compensate for A's drop. For 12 Angry Men the calculation is
-`0.30 × (4.273 + 4.058) / 2 + 0.70 × 4.058 ≈ 4.09`. The app uses unrounded
-values. The opening weight illustrates a change in rank, with no claim that
+At 70%, The Shawshank Redemption wins by about 0.003 stars because its
+lower prediction is higher. The app ranks using unrounded values.
+The opening weight illustrates a change in rank, with no claim that
 70% is optimal.
+
+Use **Exclude genres** to hide films matching any selected genre. Compare
+the two predicted ratings in the chart. **Reset demo** restores both
+example profiles, clears exclusions and returns the slider to 70%.
 
 Open either viewer's controls to replace movies and rate them from 0.5 to 5.
 Try giving a favorite a low rating and check how the recommendations change.
@@ -52,7 +54,7 @@ Open **Why this pick?** to see how much evidence each prediction has.
    product (`@`) with each normalized row gives cosine similarity. Only
    selected movies contribute to the dot product. The historical user's
    length includes all their rated movies in the filtered catalog.
-4. Keep up to 30 users with the highest positive similarity. For each film,
+4. Require at least three films in common. Keep up to 30 users with the highest positive similarity. For each film,
    average their original ratings weighted by similarity. Only users who
    rated that film contribute. Give the community mean a weight of one
    to stabilize estimates. For example, two neighbors with weights 0.6
@@ -63,7 +65,8 @@ Open **Why this pick?** to see how much evidence each prediction has.
    ratings plus five. The five extra zero differences keep a small profile
    from moving every prediction too far. Clip to the allowed rating range.
    Identical input scores give no direction after centering, so the model
-   returns community averages directly.
+   returns community averages directly. Profiles with fewer than three
+   films also use community averages.
 6. `group_score` blends the average and the lower prediction. **app.py**
    removes films already rated by either person and shows the top five.
 
@@ -73,30 +76,43 @@ choices. They trade coverage and personalization for more stable estimates.
 ## Does it work?
 
 **evaluate.py** holds out 20% of users before filtering movies or building
-the model. For each test user with at least 15 eligible ratings, it reveals
-five random ratings and predicts the rest. Mean absolute error measures
-how far predictions are from actual ratings in stars. Lower is better.
+the model. For each test user with at least 20 eligible ratings, it reserves
+ten random ratings for the profile and scores predictions on the rest.
+Shorter profiles use the first three or five of the ten. This keeps the
+test ratings identical across experiments. Mean absolute error (MAE) is
+measured in stars. Lower is better.
 
-| Split | Community mean | Personalized |
+| Experiment | Split 42 | Split 7 |
 |---|---:|---:|
-| 42 (development) | 0.6206 | 0.6067 |
-| 7 (second check) | 0.7049 | 0.6766 |
+| Community mean | 0.6175 | 0.7002 |
+| **Demo (5 ratings, 30 neighbors, 3 shared)** | **0.5943** | **0.6654** |
+| Require 1 shared film | 0.6036 | 0.6720 |
+| Require 2 shared films | 0.5978 | 0.6686 |
+| 10 neighbors | 0.5984 | 0.6684 |
+| 20 neighbors | 0.5967 | 0.6661 |
+| 50 neighbors | 0.5938 | 0.6642 |
+| 3 profile ratings | 0.5985 | 0.6728 |
+| 10 profile ratings | 0.5862 | 0.6581 |
 
-For each pair with at least ten hidden movies in common, each rule picks
-one of those movies. The table shows how often **both** real ratings for
-that pick were at least four stars.
+Each row changes one demo setting. Requiring three shared films reduced
+error on both splits. Increasing the neighbor limit from 30 to 50 saved
+at most 0.0012 stars, so the demo keeps 30. Giving the model ten ratings
+helped more. Both splits informed these choices.
 
-| Ranking rule | Split 42 · 2,855 pairs | Split 7 · 2,044 pairs |
+For pairs with at least ten hidden movies in common, each rule picks
+one of those movies using the five-rating demo configuration. The table
+shows how often both actual ratings were at least four stars.
+
+| Ranking rule | Split 42 · 2,343 pairs | Split 7 · 1,560 pairs |
 |---|---:|---:|
-| Community mean | 72.29% | 65.12% |
-| Average of predictions | 69.95% | 64.43% |
-| Equal weight on average and lower prediction | 68.37% | 65.17% |
-| Lower prediction alone | 66.80% | 64.33% |
+| Community mean | 70.55% | 65.77% |
+| Average of predictions | 69.78% | 66.67% |
+| 50% weight on lower prediction | 69.87% | 67.63% |
+| 70% weight on lower prediction | 69.65% | 68.27% |
+| Lower prediction alone | 69.27% | 68.46% |
 
-Personalization reduced individual errors on both splits. That gain did
-not translate into a consistent winner for pairs. On split 7 the balanced
-rule beat the community mean by just one pair. Predicting a rating and
-choosing the single best movie are different tasks.
+Personalization reduced individual errors on both splits. For pairs,
+the community mean won on split 42 and the lower prediction won on split 7.
 
 These are simulated pairs. Users recur across pairs, the splits may overlap,
 and the experiment only ranks movies both users chose to rate. It cannot

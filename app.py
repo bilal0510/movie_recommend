@@ -13,6 +13,19 @@ def load_demo():
     return model, catalog.loc[model[0].columns].sort_values("title")
 
 
+EXAMPLE_A = {79132: 5.0, 2571: 4.5, 1: 2.0, 4306: 2.5, 1214: 4.0}
+
+EXAMPLE_B = {79132: 2.0, 2571: 2.5, 1: 5.0, 4306: 4.5, 1214: 3.0}
+
+def reset_demo():
+    for viewer, example in [("A", EXAMPLE_A), ("B", EXAMPLE_B)]:
+        st.session_state[viewer] = list(example)
+        for movie, rating in example.items():
+            st.session_state[f"{viewer}-{movie}"] = rating
+    st.session_state["genres"] = []
+    st.session_state["balance"] = 70
+
+
 def get_profile(viewer, titles, example):
     with st.expander(f"Viewer {viewer} · Edit ratings"):
         selected = st.multiselect(
@@ -33,25 +46,38 @@ st.title("Movie Night for Two")
 st.write("Rate movies separately, then find a pick that works for both of you.")
 model, catalog = load_demo()
 titles = catalog["title"]
+st.button("Reset demo", on_click=reset_demo)
+st.caption("Rate at least three films with different scores for personalized picks.")
 left, right = st.columns(2)
 with left:
-    a = get_profile("A", titles, {79132: 5.0, 2571: 4.5, 1: 2.0, 4306: 2.5, 1214: 4.0})
+    a = get_profile("A", titles, EXAMPLE_A)
 with right:
-    b = get_profile("B", titles, {79132: 2.0, 2571: 2.5, 1: 5.0, 4306: 4.5, 1214: 3.0})
+    b = get_profile("B", titles, EXAMPLE_B)
 
 if a.empty or b.empty:
     st.info("Select a movie for each viewer to continue.")
     st.stop()
-if a.nunique() == 1 or b.nunique() == 1:
-    st.info("A viewer with no variation in ratings gets community averages. Try two different scores.")
+for viewer, profile in [("A", a), ("B", b)]:
+    if len(profile) < 3 or profile.nunique() == 1:
+        st.info(f"Viewer {viewer} uses community averages. Rate at least three films "
+                "and use at least two different scores.")
 
-weight = st.slider("Weight on the lower prediction", 0, 100, 70, 10, format="%d%%")
+genres = catalog["genres"].str.split("|", regex=False)
+excluded = st.multiselect("Exclude genres", sorted(genres.explode().unique()), key="genres")
+
+weight = st.slider("Weight on the lower prediction", 0, 100, 70, 10, format="%d%%", key="balance")
 st.caption("0% ranks by the average. At 100%, only the lower prediction counts.")
 
 first = predict(model, a)
 second = predict(model, b)
 scores = group_score(first["rating"], second["rating"], weight / 100)
 unseen = scores.drop(a.index.union(b.index))
+if excluded:
+    blocked = genres.apply(lambda labels: bool(set(excluded).intersection(labels)))
+    unseen = unseen.drop(blocked[blocked].index, errors="ignore")
+if unseen.empty:
+    st.info("No unseen films match. Remove a genre exclusion or reset the demo.")
+    st.stop()
 top = unseen.nlargest(5)
 best = top.index[0]
 
@@ -66,7 +92,7 @@ with st.container(border=True):
     middle.metric("Viewer B", f"{y:.2f} / 5")
     right.metric("Group score", f"{top[best]:.2f} / 5")
     with st.expander("Why this pick?"):
-        st.write("For each viewer we find up to 30 MovieLens users with similar rating patterns.")
+        st.write("For each viewer we find up to 30 MovieLens users with similar rating patterns and at least three films in common.")
         for viewer, predictions in [("A", first), ("B", second)]:
             count = predictions.at[best, "votes"]
             offset = predictions.at[best, "offset"]
@@ -77,13 +103,17 @@ with st.container(border=True):
         st.write(f"Group score = {100-weight}% × {(x+y)/2:.3f} (average) "
                  f"+ {weight}% × {min(x,y):.3f} (lower prediction)")
 
-st.subheader("Top five")
+st.subheader("Top recommendations")
 table = pd.DataFrame({
     "Movie": titles.loc[top.index],
+    "Genres": catalog.loc[top.index, "genres"].str.replace("|", ", ", regex=False),
     "Viewer A": first.loc[top.index, "rating"],
     "Viewer B": second.loc[top.index, "rating"],
     "Group": top,
 })
 st.dataframe(table.round(3), hide_index=True)
+st.subheader("Predicted ratings by viewer")
+st.bar_chart(table, x="Movie", y=["Viewer A", "Viewer B"], horizontal=True,
+             stack=False, color=["#F6C882", "#76CBD5"])
 st.caption(f"MovieLens Latest Small · {len(catalog)} films with at least 50 ratings · "
            "Movies rated by either viewer are excluded.")
