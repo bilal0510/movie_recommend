@@ -4,7 +4,11 @@ from itertools import combinations
 
 import pandas as pd
 
-from recommend import build_model, group_score, load_ratings, predict
+from download_data import DATA, DataError
+from recommend import (
+    build_model, genre_features, group_score, load_ratings, predict,
+    ranking_scores,
+)
 
 
 def evaluate(seed):
@@ -44,6 +48,12 @@ def evaluate(seed):
         if (size, count, minimum) == (5, 30, 3):
             predictions = estimates
 
+    catalog = pd.read_csv(DATA / "movies.csv", index_col="movieId")
+    genres = genre_features(catalog.loc[averages.index])
+    matches = {
+        user: ranking_scores(predicted, averages, profiles[user].head(5), genres)
+        for user, predicted in predictions.items()
+    }
     results = []
     pairs = 0
     for a, b in combinations(hidden, 2):
@@ -59,6 +69,7 @@ def evaluate(seed):
             "Balance 70%": group_score(first, second, 0.7),
             "Balance 50%": group_score(first, second, 0.5),
             "Minimum": group_score(first, second, 1),
+            "App match 70%": group_score(matches[a][shared], matches[b][shared], 0.7),
         }
         for rule, score in scores.items():
             movie = score.idxmax()
@@ -75,6 +86,9 @@ def evaluate(seed):
 
 
 if __name__ == "__main__":
-    for seed in [42, 7]:
-        print(f"\nSplit {seed}")
-        evaluate(seed)
+    try:
+        for seed in [42, 7]:
+            print(f"\nSplit {seed}")
+            evaluate(seed)
+    except DataError as exc:
+        raise SystemExit(str(exc))
